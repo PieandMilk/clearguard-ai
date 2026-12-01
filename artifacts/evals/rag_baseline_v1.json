@@ -1,0 +1,31 @@
+{
+  "dataset_version": "rag-golden-v1",
+  "total_cases": 20,
+  "context_recall": 1.0,
+  "context_precision": 1.0,
+  "faithfulness": 1.0,
+  "mrr": 1.0,
+  "multi_topic_recall": 1.0,
+  "per_topic_recall": {
+    "aml_structuring": 1.0,
+    "ato_wire": 1.0,
+    "card_velocity": 1.0,
+    "general_clearing": 1.0,
+    "prompt_injection_memo": 1.0
+  },
+  "final_context_typology_mix": {
+    "aml_structuring": 0.2069,
+    "ato_wire": 0.2414,
+    "card_velocity": 0.2069,
+    "general_clearing": 0.1724,
+    "prompt_injection_memo": 0.1724
+  },
+  "insufficient_context_accuracy": 1.0,
+  "near_domain_ood_accuracy": 1.0,
+  "dense_only_recall": 0.9375,
+  "reranker_top1_reorder_rate": 0.0625,
+  "reranker_improved_or_matched_dense": true,
+  "p95_latency_ms": 5.1613,
+  "allowed_regression_delta": 0.03,
+  "passed_all_gates": true
+}

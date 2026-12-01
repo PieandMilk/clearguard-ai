@@ -1,0 +1,22 @@
+[project]
+name = "clearguard-ai"
+version = "0.1.0"
+description = "Autonomous Fintech Clearing, Fraud & Compliance Investigation Platform (LightGBM/SHAP + MCP + LangGraph + Hybrid pgvector RAG + Evals)"
+readme = "README.md"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["services/orchestrator", "services/mcp_ledger"]
+addopts = "-v --tb=short"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "SIM"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101", "S105", "S106"]

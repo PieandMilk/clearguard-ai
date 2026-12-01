@@ -1,0 +1,42 @@
+{
+  "ecc-guardrails": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/pre-guardrails.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "ecc-quality-observer": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/post-quality-audit.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "ecc-session-context": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./hooks/session-context.js",
+        "timeout": 10
+      }
+    ]
+  }
+}

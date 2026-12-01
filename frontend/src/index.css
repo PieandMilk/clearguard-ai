@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+:root {
+  --cg-bg: #0b0f17;
+  --cg-surface: #111827;
+  --cg-surface-elevated: #172033;
+  --cg-border: #1f2937;
+  --cg-text: #f1f5f9;
+  --cg-muted: #94a3b8;
+  --cg-accent: #06b6d4;
+  --cg-ok: #10b981;
+  --cg-warn: #f59e0b;
+  --cg-danger: #ef4444;
+}
+
+body {
+  background-color: var(--cg-bg);
+  color: var(--cg-text);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.react-flow__node {
+  font-family: inherit;
+}
+
+.react-flow__controls button {
+  background-color: #111827;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+.react-flow__controls button:hover {
+  background-color: #1e293b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

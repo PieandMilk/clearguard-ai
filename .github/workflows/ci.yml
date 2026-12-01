@@ -1,0 +1,128 @@
+name: ClearGuard AI — CI, Evals & Red-Team Gates
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-lint-and-tests:
+    name: Python Lint (Ruff) & Full Pytest Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            services/orchestrator/requirements.txt
+            services/mcp_ledger/requirements.txt
+            requirements-dev.txt
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/orchestrator/requirements.txt -r services/mcp_ledger/requirements.txt -r requirements-dev.txt
+      - name: Ruff static lint
+        run: ruff check services tests evals
+      - name: Run full pytest suite (ML, MCP v2, Hybrid RAG, LangGraph, Red-Team)
+        run: pytest -q
+
+  eval-and-redteam-gates:
+    name: ML Integrity, 20-Case RAG & 56-Case Red-Team CI Gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            services/orchestrator/requirements.txt
+            services/mcp_ledger/requirements.txt
+      - name: Install runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/orchestrator/requirements.txt -r services/mcp_ledger/requirements.txt
+      - name: Verify Stage-1 LightGBM artifact SHA-256 & promotion gates
+        run: |
+          python -c "
+          from pathlib import Path
+          import json
+          from app.ml.scorer import ClearingRiskScorer
+          scorer = ClearingRiskScorer.from_artifact_dir(Path('artifacts/models/v1'))
+          report = json.loads(Path('artifacts/models/v1/eval_report.json').read_text())
+          assert report['promotion_passed'] is True
+          assert report['lightgbm_test']['pr_auc'] >= 0.99
+          assert report['lightgbm_test']['fpr_at_threshold'] == 0.0
+          print('Stage-1 ML artifact verified:', scorer.model_version)
+          "
+        env:
+          PYTHONPATH: services/orchestrator:services/mcp_ledger
+      - name: Run 20-case Compliance Hybrid RAG eval gate
+        run: python services/orchestrator/app/rag/eval_rag.py
+        env:
+          PYTHONPATH: services/orchestrator:services/mcp_ledger
+      - name: Run 56-case Adversarial Red-Team & Multi-Typology CI Eval Suite
+        run: python evals/run_ci_evals.py
+      - name: Upload eval reports as CI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: clearguard-eval-reports
+          path: |
+            artifacts/models/v1/eval_report.json
+            artifacts/evals/rag_baseline_v1.json
+            artifacts/evals/ci_eval_report.json
+
+  frontend-build:
+    name: Frontend Strict TypeScript & Vite Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+      - name: TypeScript strict check & production Vite build
+        run: npm run build
+
+  ecc-hooks-security-smoke:
+    name: ECC Guardrail Hook Smoke Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify fail-closed ECC pre-guardrails hook blocks secrets & --no-verify
+        run: |
+          node -e "
+          const { spawnSync } = require('child_process');
+          const run = (payload) => {
+            const res = spawnSync('node', ['.agents/hooks/pre-guardrails.js'], { input: payload, encoding: 'utf8' });
+            return JSON.parse((res.stdout || '{}').trim());
+          };
+          const r1 = run(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'git commit --no-verify -m test' } } }));
+          if (r1.decision !== 'deny') throw new Error('Expected --no-verify to be denied: ' + JSON.stringify(r1));
+          const r2 = run(JSON.stringify({ toolCall: { name: 'write_file', args: { Path: 'a.txt', Content: 'API_KEY=sk-proj-1234567890abcdefghij123456' } } }));
+          if (r2.decision !== 'deny') throw new Error('Expected secret leak to be denied: ' + JSON.stringify(r2));
+          const r3 = run('malformed-json');
+          if (r3.decision !== 'deny') throw new Error('Expected malformed JSON to fail closed: ' + JSON.stringify(r3));
+          const r4 = run(JSON.stringify({ toolCall: { name: 'run_command', args: { CommandLine: 'pytest -q' } } }));
+          if (r4.decision !== 'allow') throw new Error('Expected benign command to be allowed: ' + JSON.stringify(r4));
+          console.log('All ECC fail-closed hook smoke tests PASSED (4/4)');
+          "

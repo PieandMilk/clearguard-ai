@@ -1,0 +1,182 @@
+# ClearGuard AI — Hardened Compose Stack (ECC docker-patterns & security-reviewer verified)
+# Fails closed if required secrets are missing in .env; segments networks & enforces least privilege.
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg16
+    container_name: clearguard-postgres
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-clearguard}
+      POSTGRES_USER: ${POSTGRES_USER:-clearguard_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set in .env}
+      POSTGRES_RO_PASSWORD: ${POSTGRES_RO_PASSWORD:?POSTGRES_RO_PASSWORD must be set in .env}
+      POSTGRES_STAGER_PASSWORD: ${POSTGRES_STAGER_PASSWORD:?POSTGRES_STAGER_PASSWORD must be set in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - clearguard_pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-clearguard_admin} -d ${POSTGRES_DB:-clearguard}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          pids: 128
+    networks:
+      - db-net
+
+  phoenix:
+    image: arizephoenix/phoenix:version-8.11.0
+    container_name: clearguard-phoenix
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:6006:6006"
+      - "127.0.0.1:4317:4317"
+    environment:
+      PHOENIX_WORKING_DIR: /phoenix-data
+    volumes:
+      - clearguard_phoenix:/phoenix-data
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:6006/healthz', timeout=3)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          pids: 128
+    networks:
+      - telemetry-net
+
+  mcp-ledger-server:
+    build:
+      context: .
+      dockerfile: services/mcp_ledger/Dockerfile
+    container_name: clearguard-mcp-ledger
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,noexec,nosuid
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      # Strict RBAC separation: NEVER grant clearguard_app RW credentials to MCP server
+      MCP_READONLY_DATABASE_URL: ${MCP_READONLY_DATABASE_URL:?MCP_READONLY_DATABASE_URL must be set}
+      MCP_STAGER_DATABASE_URL: ${MCP_STAGER_DATABASE_URL:?MCP_STAGER_DATABASE_URL must be set}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?MCP_AUTH_TOKEN must be set}
+    ports:
+      - "127.0.0.1:8010:8010"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          pids: 64
+    networks:
+      - db-net
+      - mcp-net
+
+  orchestrator-api:
+    build:
+      context: .
+      dockerfile: services/orchestrator/Dockerfile
+    container_name: clearguard-orchestrator
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=128M,noexec,nosuid
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      MCP_SERVER_URL: ${MCP_SERVER_URL:-http://mcp-ledger-server:8010/mcp}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?MCP_AUTH_TOKEN must be set}
+      LOCAL_LLM_BASE_URL: ${LOCAL_LLM_BASE_URL:-http://host.docker.internal:11434/v1}
+      LOCAL_LLM_MODEL: ${LOCAL_LLM_MODEL:-qwen2.5:7b-instruct}
+      FRONTIER_LLM_BASE_URL: ${FRONTIER_LLM_BASE_URL:-https://generativelanguage.googleapis.com/v1beta/openai/}
+      FRONTIER_LLM_MODEL: ${FRONTIER_LLM_MODEL:-gemini-2.5-flash}
+      FRONTIER_LLM_API_KEY: ${FRONTIER_LLM_API_KEY:-}
+      EXECUTION_MODE: ${EXECUTION_MODE:-replay_fallback}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://phoenix:4317}
+      ML_MODEL_DIR: /app/artifacts/models/v1
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./artifacts:/app/artifacts:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      phoenix:
+        condition: service_healthy
+      mcp-ledger-server:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+          pids: 128
+    networks:
+      - db-net
+      - mcp-net
+      - telemetry-net
+      - frontend-net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: clearguard-frontend
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=32M,noexec,nosuid
+      - /var/cache/nginx:size=32M,noexec,nosuid
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:3000:8080"
+    depends_on:
+      orchestrator-api:
+        condition: service_started
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          pids: 64
+    networks:
+      - frontend-net
+
+volumes:
+  clearguard_pgdata:
+  clearguard_phoenix:
+
+networks:
+  db-net:
+    driver: bridge
+  mcp-net:
+    driver: bridge
+  telemetry-net:
+    driver: bridge
+  frontend-net:
+    driver: bridge
